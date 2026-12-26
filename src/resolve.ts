@@ -7,7 +7,7 @@ export const SOURCE_EXTENSIONS = [".ts", ".tsx", ".mts", ".cts", ".js", ".jsx", 
 export function parseJsonc(text: string): unknown {
   let out = "";
   let inString = false;
-  for (let i = 0; i < text.length; i++) {
+  for (let i = text.startsWith("\uFEFF") ? 1 : 0; i < text.length; i++) {
     const c = text[i]!;
     if (inString) {
       out += c;
@@ -44,6 +44,7 @@ export function readPathConfig(root: string, file?: string): PathConfig {
   const start = file ? resolve(root, file) : [join(root, "tsconfig.json"), join(root, "jsconfig.json")].find((p) => existsSync(p));
   if (start === undefined) return config;
   const seen = new Set<string>();
+  let pathsDir: string | undefined;
   const load = (path: string): void => {
     if (seen.has(path) || !existsSync(path)) return;
     seen.add(path);
@@ -63,14 +64,15 @@ export function readPathConfig(root: string, file?: string): PathConfig {
     const o = json.compilerOptions ?? {};
     if (typeof o.baseUrl === "string") config.baseUrl = resolve(dir, o.baseUrl);
     if (o.paths && typeof o.paths === "object") {
-      // `paths` without baseUrl are relative to the config that declares them.
-      config.baseUrl ??= dir;
+      pathsDir = dir;
       config.paths = { ...(o.paths as Record<string, string[]>) };
     }
     if (typeof o.rootDir === "string") config.rootDir = resolve(dir, o.rootDir);
     if (typeof o.outDir === "string") config.outDir = resolve(dir, o.outDir);
   };
   load(start);
+  // `paths` without baseUrl are relative to the config that declares them.
+  config.baseUrl ??= pathsDir;
   return config;
 }
 

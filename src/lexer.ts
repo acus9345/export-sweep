@@ -66,7 +66,15 @@ class Lexer {
   exprAllowed(): boolean {
     const prev = this.tokens.at(-1);
     if (prev === undefined) return true;
-    if (prev.type === "punct") return !(prev.value === ")" || prev.value === "]" || prev.value === "jsx");
+    if (prev.type === "punct") {
+      if (prev.value === "++" || prev.value === "--" || prev.value === "!") {
+        // Postfix `i++` and `value!` end an expression, prefix `++i` and `!value` don't.
+        const before = this.tokens.at(-2);
+        const operand = before?.type === "ident" ? !EXPR_KEYWORDS.has(before.value) : before?.type === "punct" && (before.value === ")" || before.value === "]");
+        return !(operand && !isSpace(this.src[prev.start - 1]));
+      }
+      return !(prev.value === ")" || prev.value === "]" || prev.value === "jsx");
+    }
     if (prev.type === "ident") return EXPR_KEYWORDS.has(prev.value);
     return false;
   }
@@ -121,6 +129,7 @@ class Lexer {
       this.push("punct", "}", this.i);
       this.i++; // the closing brace
     }
+    this.push("template", "`", this.i - 1);
   }
 
   regex(): void {
@@ -148,11 +157,26 @@ class Lexer {
 
   /** `{ expression }` inside JSX. `i` is at the `{`. */
   jsxExpression(): boolean {
+    this.push("punct", "{", this.i);
     this.i++;
     this.scan(true);
     if (this.src[this.i] !== "}") return false;
+    this.push("punct", "}", this.i);
     this.i++;
     return true;
+  }
+
+  /** Skip `<string, Props>` after a JSX tag name. `i` is at `<`. */
+  typeArguments(): void {
+    let depth = 0;
+    for (; this.i < this.src.length; this.i++) {
+      const c = this.src[this.i];
+      if (c === "<") depth++;
+      else if (c === ">" && this.src[this.i - 1] !== "=" && --depth === 0) {
+        this.i++;
+        return;
+      }
+    }
   }
 
   /** One JSX tag. `i` is at `<`. */
@@ -168,7 +192,12 @@ class Lexer {
       return closing ? "close" : "open"; // fragment
     }
     if (!isIdStart(src[this.i])) return undefined;
+    const nameStart = this.i;
+    while (isIdPart(src[this.i])) this.i++;
+    // <Component> and <ns.Component> use a variable, <div> doesn't.
+    if (!closing && (src[this.i] === "." || /^[^a-z]/.test(src[nameStart]!))) this.push("ident", src.slice(nameStart, this.i), nameStart);
     while (isIdPart(src[this.i]) || src[this.i] === "." || src[this.i] === ":" || src[this.i] === "-") this.i++;
+    if (!closing && src[this.i] === "<") this.typeArguments();
     for (;;) {
       while (isSpace(src[this.i])) this.i++;
       const c = src[this.i];

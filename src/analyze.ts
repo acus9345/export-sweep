@@ -109,8 +109,7 @@ export function sweep(options: SweepOptions = {}): SweepResult {
   // Entries: package.json fields, --entry, conventions.
   const entries = new Set<string>();
   for (const e of packageEntries(root)) {
-    const found = sourceFor(e, root, fileSet, config);
-    if (found) entries.add(found);
+    for (const found of sourcesFor(e, root, fileSet, config)) entries.add(found);
   }
   const entryGlobs = [...(options.entries ?? []), ...(options.conventions === false ? [] : [...CONVENTIONAL_ENTRIES, ...frameworkEntries(root)])];
   for (const [path, rel] of abs) if (matchesAny(rel, entryGlobs)) entries.add(path);
@@ -231,7 +230,7 @@ export function listFiles(root: string): string[] {
   return out;
 }
 
-/** Paths package.json points at: main, module, browser, types, bin, exports. */
+/** Paths package.json points at: main, module, browser, types, bin, exports. Patterns keep their `*`. */
 export function packageEntries(root: string): string[] {
   let pkg: Record<string, unknown>;
   try {
@@ -243,12 +242,12 @@ export function packageEntries(root: string): string[] {
   for (const key of ["main", "module", "browser", "types", "typings", "source"]) if (typeof pkg[key] === "string") out.push(pkg[key] as string);
   if (typeof pkg.bin === "string") out.push(pkg.bin);
   else if (pkg.bin && typeof pkg.bin === "object") out.push(...Object.values(pkg.bin as Record<string, string>).filter((v) => typeof v === "string"));
-  if (pkg.exports !== undefined) out.push(...flattenTargets(pkg.exports).filter((t) => !t.includes("*")));
+  if (pkg.exports !== undefined) out.push(...flattenTargets(pkg.exports));
   return out;
 }
 
-/** Map a package.json path (often in dist/) to the source file it's built from. */
-function sourceFor(path: string, root: string, files: ReadonlySet<string>, config: { rootDir: string | undefined; outDir: string | undefined }): string | undefined {
+/** Map a package.json path (often in dist/) to the source file it's built from, or a `*` pattern to all of them. */
+function sourcesFor(path: string, root: string, files: ReadonlySet<string>, config: { rootDir: string | undefined; outDir: string | undefined }): string[] {
   const full = resolve(root, path);
   const candidates: string[] = [full];
   const outDirs = [config.outDir, ...["dist", "lib", "build", "out", "esm", "cjs", "dist/esm", "dist/cjs", "dist/src"].map((d) => resolve(root, d))].filter((d): d is string => d !== undefined);
@@ -257,12 +256,23 @@ function sourceFor(path: string, root: string, files: ReadonlySet<string>, confi
     const inner = relative(out, full);
     for (const base of [config.rootDir, resolve(root, "src"), root]) if (base) candidates.push(join(base, inner));
   }
-  const expanded: string[] = [];
   for (const c of candidates) {
     const noDts = c.replace(/\.d\.([cm]?)ts$/, ".$1js");
     const stem = noDts.replace(/\.[cm]?[jt]sx?$/, "");
-    expanded.push(c, noDts, ...SOURCE_EXTENSIONS.map((e) => stem + e));
+    const expanded = [c, noDts, ...SOURCE_EXTENSIONS.map((e) => stem + e)];
+    if (!path.includes("*")) {
+      const found = expanded.find((p) => files.has(p));
+      if (found !== undefined) return [found];
+      continue;
+    }
+    const found = [...files].filter((f) =>
+      expanded.some((pattern) => {
+        const star = pattern.indexOf("*", root.length);
+        return f.length >= pattern.length && f.startsWith(pattern.slice(0, star)) && f.endsWith(pattern.slice(star + 1));
+      }),
+    );
+    if (found.length > 0) return found;
   }
-  return expanded.find((c) => files.has(c));
+  return [];
 }
 

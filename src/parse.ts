@@ -82,6 +82,30 @@ export function parseModule(source: string, jsx: boolean): ModuleInfo {
     return tokens.length;
   };
 
+  /**
+   * The index after the `>` that closes the type arguments or type parameters
+   * at `k` (`Map<string, number>`), or undefined when `<` is a comparison.
+   */
+  const typeArgumentsEnd = (k: number): number | undefined => {
+    const before = tokens[k - 1];
+    const parameters = before?.type === "punct" && before.value !== ")" && before.value !== "]";
+    let angles = 0;
+    for (let j = k; j < tokens.length; j++) {
+      const t = tokens[j]!;
+      if (t.type !== "punct") continue;
+      if (t.value === "{" || t.value === "(" || t.value === "[") j = skipBalanced(j) - 1;
+      else if (t.value === "<") angles++;
+      else if (/^>+$/.test(t.value)) {
+        angles -= t.value.length;
+        if (angles > 0) continue;
+        const next = tokens[j + 1];
+        const ends = next === undefined || next.type === "template" || next.line > t.line || (next.type === "ident" && /^(?:as|satisfies)$/.test(next.value)) || (next.type === "punct" && !/^[{[<+!~-]/.test(next.value));
+        return angles === 0 && ends ? j + 1 : undefined;
+      } else if (t.value === "=" ? !parameters : !/^(?:,|\.|\||&|\?|:|=>|\.\.\.|-)$/.test(t.value)) return undefined;
+    }
+    return undefined;
+  };
+
   /** Parse `{ a, b as c, type d }`. Returns specifiers and the index after `}`. */
   const specifiers = (k: number): { list: { name: string; alias: string; typeOnly: boolean; tokenIndex: number }[]; next: number } => {
     const list: { name: string; alias: string; typeOnly: boolean; tokenIndex: number }[] = [];
@@ -119,7 +143,8 @@ export function parseModule(source: string, jsx: boolean): ModuleInfo {
       const t = tokens[j]!;
       if (t.type === "punct") {
         if (inDefault) {
-          if (t.value === "{" || t.value === "[" || t.value === "(" || t.value === "${") defaultDepth++;
+          if (t.value === "<") j = (typeArgumentsEnd(j) ?? j + 1) - 1;
+          else if (t.value === "{" || t.value === "[" || t.value === "(" || t.value === "${") defaultDepth++;
           else if (t.value === "}" || t.value === "]" || t.value === ")") defaultDepth--;
           else if (t.value === "," && defaultDepth === 0) inDefault = false;
           if (defaultDepth < 0) {
@@ -150,6 +175,10 @@ export function parseModule(source: string, jsx: boolean): ModuleInfo {
       const t = tokens[j]!;
       if (t.type === "punct") {
         if (inType && d === 0 && t.value === "=") inType = false;
+        if (!inType && t.value === "<") {
+          j = (typeArgumentsEnd(j) ?? j + 1) - 1;
+          continue;
+        }
         if (inType && t.value === "<") d++;
         else if (inType && t.value === ">" && d > 0) d--;
         else if (inType && t.value === ">>" && d > 1) d -= 2;
@@ -168,7 +197,9 @@ export function parseModule(source: string, jsx: boolean): ModuleInfo {
     return { next: tokens.length, more: false };
   };
 
+  const declarations = new Set<Token>();
   const addExport = (name: string, kind: "value" | "type", t: Token, from?: { source: string; name: string }) => {
+    declarations.add(t);
     if (info.exports.some((e) => e.name === name && e.kind === kind && e.from === undefined && from === undefined)) return;
     info.exports.push({ name, kind, line: t.line, col: t.col, ...(from ? { from } : {}) });
   };
@@ -372,11 +403,11 @@ export function parseModule(source: string, jsx: boolean): ModuleInfo {
   }
 
   // Which exports are also referenced inside the file (beyond their own declaration)?
-  const exported = new Set(info.exports.filter((e) => e.from === undefined).map((e) => e.name));
+  const exported = new Set(info.exports.filter((e) => e.from === undefined && e.name !== "default").map((e) => e.name));
   if (exported.size > 0) {
     for (let k = 0; k < tokens.length; k++) {
       const t = tokens[k]!;
-      if (t.type !== "ident" || !exported.has(t.value) || exportSpecifierTokens.has(k)) continue;
+      if (t.type !== "ident" || !exported.has(t.value) || exportSpecifierTokens.has(k) || declarations.has(t)) continue;
       const prev = tokens[k - 1];
       const next = tokens[k + 1];
       if (prev?.type === "punct" && (prev.value === "." || prev.value === "?.")) continue;

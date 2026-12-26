@@ -2,6 +2,16 @@
 
 All notable changes to this project are documented here. This project follows [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Fixed
+
+- `export const m = new Map<string, number>()` no longer reports an export called `number`. This also applies to other type arguments after `=`, `as` and `satisfies`.
+- Files behind an `exports` pattern such as `"./plugins/*"` count as entry points.
+- Exports after `i++ / 2`, `value! / 2`, or JSX inside braces with an apostrophe are no longer missed.
+- The "used in this file only" note appears for components used as `<Name />`, and not for default exports or `const a = 1, b = 2`.
+- tsconfig files with a byte order mark are read, and `paths` in a config that extends another one with `paths` resolve from the right folder.
+
 ## [0.1.0] - 2026-10-18
 
 ### Added
