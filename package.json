@@ -1,6 +1,6 @@
 {
   "name": "export-sweep",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "Find exports nobody imports in TypeScript and JavaScript projects, plus files nothing uses. Follows re-exports, path aliases and dynamic imports. Zero dependencies, works with any TypeScript version.",
   "keywords": [
     "unused-exports",
